@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>USDA Food Hub Finder & Route Planner</title>
+    
+    <!-- Leaflet CSS CDN -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
+            margin: 0;
+            padding: 24px;
+            color: #1e293b; 
+            background: linear-gradient(180deg, #ffffff 0%, #eff6ff 50%, #cbd5e1 100%);
+            background-attachment: fixed;
+            min-height: 100vh;
+        }
+    
+        h1 {
+            margin-top: 0;
+            font-weight: 700;
+            color: #0f172a;
+            letter-spacing: -0.5px;
+        }
+    
+        .controls { 
+            margin-bottom: 20px; 
+            display: flex; 
+            gap: 12px; 
+            align-items: center; 
+            flex-wrap: wrap; 
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(8px);
+            padding: 16px;
+            border-radius: 12px;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        }
+        
+        .main-layout {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-bottom: 24px;
+        }
+
+        #map { 
+            height: 420px; 
+            flex: 2;
+            min-width: 300px;
+            border-radius: 12px; 
+            border: 1px solid #cbd5e1;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.08);
+        }
+
+        #directions-panel {
+            flex: 1;
+            min-width: 280px;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 16px;
+            border-radius: 12px;
+            border: 1px solid #cbd5e1;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            max-height: 420px;
+            overflow-y: auto;
+        }
+        
+        ul#market-list { 
+            list-style-type: none; 
+            padding-left: 0; 
+        }
+        
+        li.food-hub-item { 
+            cursor: pointer; 
+            padding: 12px 16px; 
+            margin-bottom: 10px; 
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            background: #ffffff;
+            transition: all 0.2s ease;
+        }
+    
+        li.food-hub-item:hover { 
+            background: #f0f9ff; 
+            border-color: #0284c7;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(2, 132, 199, 0.15);
+        }
+
+        button { 
+            padding: 9px 16px; 
+            cursor: pointer; 
+            border-radius: 6px; 
+            border: none; 
+            font-weight: 600;
+            transition: background-color 0.2s ease;
+        }
+    
+        button#fetch-btn { 
+            background-color: #0284c7; 
+            color: white; 
+        }
+    
+        button#fetch-btn:hover { 
+            background-color: #0369a1; 
+        }
+
+        button#reset-btn {
+            background-color: #64748b;
+            color: white;
+        }
+
+        button#reset-btn:hover {
+            background-color: #475569;
+        }
+    
+        button#geo-btn { 
+            background-color: #e2e8f0; 
+            color: #1e293b; 
+            border: 1px solid #cbd5e1;
+        }
+    
+        button#geo-btn:hover { 
+            background-color: #e2e8f0; 
+            border-color: #94a3b8;
+        }
+    
+        input { 
+            padding: 8px 12px; 
+            border: 1px solid #cbd5e1; 
+            border-radius: 6px; 
+            background: #ffffff;
+            color: #0f172a;
+            width: 220px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>USDA Food Hub Finder & Route Planner</h1>
+
+    <!-- Controls for Address, City, or Zip Search -->
+    <div class="controls">
+        <label for="zip-input">Location / Address:</label>
+        <input type="text" id="zip-input" value="20879" placeholder="Enter address, city, or zip">
+        <button id="fetch-btn">Search Location</button>
+        <button id="reset-btn">Reset Map</button>
+        <button id="geo-btn">📍 Use My Current Location</button>
+    </div>
+
+    <!-- Main Side-by-Side Grid Layout -->
+    <div class="main-layout">
+        <!-- Map Container Element -->
+        <div id="map"></div>
+
+        <!-- Directions Sidebar Panel -->
+        <div id="directions-panel">
+            <h3 style="margin-top: 0; color: #0f172a; border-bottom: 2px solid #e2e8f0; padding-bottom: 8px;">Driving Directions</h3>
+            <p id="directions-instructions" style="color: #64748b; font-size: 14px;">Click any food hub or search to view turn-by-turn directions.</p>
+        </div>
+    </div>
+
+    <!-- Container for text results -->
+    <h3>Food Hub Listings (Click any location to update route):</h3>
+    <ul id="market-list">
+        <li>Loading results...</li>
+    </ul>
+
+    <!-- Leaflet JS CDN -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        const apiKey = 'kG1xrIf2Lh';
+        const listContainer = document.getElementById('market-list');
+
+        // Initialize Leaflet Map
+        const map = L.map('map').setView([39.8283, -98.5795], 4);
+
+        L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+            maxZoom: 19,
+            attribution: 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, and others'
+        }).addTo(map);
+
+        // Layer groups
+        let markersLayer = L.layerGroup().addTo(map);
+        let distanceLineLayer = L.layerGroup().addTo(map);
+
+        let lastFetchedData = [];
+        let currentOrigin = null;
+
+        window.addEventListener('load', () => {
+            setTimeout(() => { map.invalidateSize(); }, 200);
+        });
+
+        // Haversine formula to compute distance in kilometers
+        function getDistanceFromLatLonInKm(lat1, lon1, lat2, lon2) {
+            const R = 6371; // Earth radius in km
+            const dLat = deg2rad(lat2 - lat1);
+            const dLon = deg2rad(lon2 - lon1);
+            const a = 
+                Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) * 
+                Math.sin(dLon/2) * Math.sin(dLon/2)
+            ; 
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
+            return R * c; 
+        }
+
+        function deg2rad(deg) {
+            return deg * (deg * Math.PI / 180);
+        }
+
+        // Fetch street-by-street road route and populate directions sidebar
+        async function drawStreetRoute(origin, destination, hubName = "Selected Food Hub") {
+            distanceLineLayer.clearLayers(); 
+            const directionsContainer = document.getElementById('directions-instructions');
+            directionsContainer.innerHTML = 'Calculating route...';
+
+            // Ensure origin and destination coordinates are valid numbers
+            const originLat = parseFloat(origin[0]);
+            const originLon = parseFloat(origin[1]);
+            const destLat = parseFloat(destination[0]);
+            const destLon = parseFloat(destination[1]);
+
+            // OSRM expects: longitude,latitude
+            const url = `https://router.project-osrm.org/route/v1/driving/${originLon},${originLat};${destLon},${destLat}?overview=full&geometries=geojson&steps=true`;
+
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error(`OSRM server returned status ${response.status}`);
+                }
+
+                const routeData = await response.json();
+
+                if (routeData.routes && routeData.routes.length > 0) {
+                    const route = routeData.routes[0];
+                    const routeCoordinates = route.geometry.coordinates.map(coord => [coord[1], coord[0]]);
+
+                    // Draw the street path line
+                    const routeLine = L.polyline(routeCoordinates, {
+                        color: '#0284c7', 
+                        weight: 5,
+                        opacity: 0.8,
+                        lineJoin: 'round'
+                    }).addTo(distanceLineLayer);
+
+                    // Add user origin pin marker
+                    L.circleMarker([originLat, originLon], {
+                        radius: 7,
+                        fillColor: "#0284c7",
+                        color: "#ffffff",
+                        weight: 2,
+                        opacity: 1,
+                        fillOpacity: 0.9
+                    }).addTo(distanceLineLayer).bindPopup("<b>Your Location</b>");
+
+                    // Fit map view to frame the full driving path
+                    map.fitBounds(routeLine.getBounds(), { padding: [60, 60] });
+
+                    // Format totals
+                    const totalMiles = (route.distance * 0.000621371).toFixed(1);
+                    const totalMinutes = Math.ceil(route.duration / 60);
+
+                    // Build sidebar HTML instructions
+                    let html = `<div style="margin-bottom: 12px; font-weight: bold; color: #0284c7;">Route to ${hubName}<br><span style="color: #475569; font-size: 13px;">🚗 ${totalMiles} miles &bull; ~${totalMinutes} mins</span></div>`;
+                    html += '<ol style="padding-left: 20px; font-size: 13px; line-height: 1.5; color: #334155;">';
+
+                    route.legs.forEach(leg => {
+                        leg.steps.forEach(step => {
+                            const stepDistMiles = (step.distance * 0.000621371).toFixed(1);
+                            const roadName = step.name && step.name.trim() !== "" ? step.name : "";
+                            const modifier = step.maneuver.modifier ? step.maneuver.modifier.replace('_', ' ') : "";
+                            const type = step.maneuver.type;
+
+                            let customInstruction = "";
+
+                            if (type === 'depart') {
+                                customInstruction = roadName ? `Start on <b>${roadName}</b>` : `Start your route`;
+                            } else if (type === 'arrive') {
+                                customInstruction = `Arrive at your destination`;
+                            } else if (type === 'turn') {
+                                customInstruction = roadName ? `Turn ${modifier} onto <b>${roadName}</b>` : `Turn ${modifier}`;
+                            } else if (type === 'continue' || type === 'new name') {
+                                customInstruction = roadName ? `Continue on <b>${roadName}</b>` : `Continue straight`;
+                            } else if (type === 'merge') {
+                                customInstruction = roadName ? `Merge onto <b>${roadName}</b>` : `Merge`;
+                            } else if (type === 'ramp') {
+                                customInstruction = roadName ? `Take the ramp onto <b>${roadName}</b>` : `Take the ramp`;
+                            } else {
+                                customInstruction = step.maneuver.instruction || `Proceed towards destination`;
+                                if (roadName && !customInstruction.includes(roadName)) {
+                                    customInstruction += ` onto <b>${roadName}</b>`;
+                                }
+                            }
+
+                            if (stepDistMiles > 0.05 && type !== 'arrive') {
+                                html += `<li style="margin-bottom: 6px;">${customInstruction} <span style="color: #64748b;">(${stepDistMiles} mi)</span></li>`;
+                            } else {
+                                html += `<li style="margin-bottom: 6px;">${customInstruction}</li>`;
+                            }
+                        });
+                    });
+
+                    html += '</ol>';
+                    directionsContainer.innerHTML = html;
+                } else {
+                    throw new Error("No routes returned from routing engine.");
+                }
+            } catch (error) {
+                console.warn('Routing API unavailable, falling back to direct line:', error);
+                
+                // Fallback: Draw straight dashed line if OSRM server is busy or fails
+                const fallbackLine = L.polyline([[originLat, originLon], [destLat, destLon]], {
+                    color: '#0284c7', 
+                    weight: 4, 
+                    opacity: 0.7, 
+                    dashArray: '6, 6'
+                }).addTo(distanceLineLayer);
+
+                L.circleMarker([originLat, originLon], {
+                    radius: 7,
+                    fillColor: "#0284c7",
+                    color: "#ffffff",
+                    weight: 2,
+                    fillOpacity: 0.9
+                }).addTo(distanceLineLayer).bindPopup("<b>Your Location</b>");
+
+                const distKm = getDistanceFromLatLonInKm(originLat, originLon, destLat, destLon);
+                const distMiles = (distKm * 0.621371).toFixed(1);
+
+                directionsContainer.innerHTML = `
+                    <div style="margin-bottom: 8px; font-weight: bold; color: #0284c7;">Route to ${hubName}</div>
+                    <div style="font-size: 13px; color: #d97706; margin-bottom: 8px; background: #fef3c7; padding: 8px; border-radius: 6px;">
+                        ⚠️ Street routing server busy. Displaying direct line distance.
+                    </div>
+                    <div style="font-size: 14px; color: #334155;">Direct Distance: <b>${distMiles} miles</b></div>
+                `;
+
+                map.fitBounds(fallbackLine.getBounds(), { padding: [60, 60] });
+            }
+        }
+
+        async function executeFetch(apiURL, locationDescription, centerCoords = null) {
+            listContainer.innerHTML = '<li>Loading data...</li>';
+            markersLayer.clearLayers();
+            distanceLineLayer.clearLayers();
+
+            if (centerCoords) {
+                currentOrigin = centerCoords;
+            }
+
+            try {
+                const response = await fetch(apiURL);
+                const responseText = await response.text();
+
+                if (!response.ok) {
+                    throw new Error(`Server returned status ${response.status}`);
+                }
+
+                const jsonStartIndex = responseText.indexOf('[');
+                if (jsonStartIndex === -1) {
+                    throw new Error("Invalid JSON response received from server.");
+                }
+                const trimmedText = responseText.substring(jsonStartIndex);
+
+                let bracketCount = 0;
+                let endIndex = -1;
+                for (let i = 0; i < trimmedText.length; i++) {
+                    if (trimmedText[i] === '[') bracketCount++;
+                    else if (trimmedText[i] === ']') bracketCount--;
+                    
+                    if (bracketCount === 0) {
+                        endIndex = i;
+                        break;
+                    }
+                }
+
+                const cleanJSONString = trimmedText.substring(0, endIndex + 1);
+                const data = JSON.parse(cleanJSONString);
+                lastFetchedData = data;
+                listContainer.innerHTML = ''; 
+
+                if (data.length === 0) {
+                    listContainer.innerHTML = `<li>No food hubs found near ${locationDescription}.</li>`;
+                    return;
+                }
+
+                let closestHub = null;
+                let shortestDistance = Infinity;
+                let validItemsWithMarkers = [];
+
+                data.forEach((item) => {
+                    const lat = parseFloat(item.location_y || item.y || item.latitude || item.lat);
+                    const lon = parseFloat(item.location_x || item.x || item.longitude || item.lon);
+
+                    if (!isNaN(lat) && !isNaN(lon) && lat !== 0 && lon !== 0) {
+                        const hubName = item.listing_name || 'Unnamed Food Hub';
+                        const address = item.location_street || item.seh_address || 'Address unavailable';
+
+                        const marker = L.marker([lat, lon]).bindPopup(`<b>${hubName}</b><br>${address}`);
+                        
+                        let distanceText = "";
+                        if (currentOrigin) {
+                            const distKm = getDistanceFromLatLonInKm(currentOrigin[0], currentOrigin[1], lat, lon);
+                            const distMiles = (distKm * 0.621371).toFixed(1);
+                            distanceText = ` &bull; <span style="color: #0284c7; font-weight: bold;">${distMiles} miles away</span>`;
+                            
+                            if (distKm < shortestDistance) {
+                                shortestDistance = distKm;
+                                closestHub = { item, lat, lon, hubName, address, marker };
+                            }
+                        }
+
+                        const listItem = document.createElement('li');
+                        listItem.className = 'food-hub-item';
+                        listItem.innerHTML = `<strong>${hubName}</strong>${distanceText}<br><small style="color: #555;">${address}</small>`;
+                        
+                        listItem.addEventListener('click', () => {
+                            markersLayer.clearLayers();
+                            markersLayer.addLayer(marker);
+
+                            if (currentOrigin) {
+                                drawStreetRoute(currentOrigin, [lat, lon], hubName);
+                            } else {
+                                map.setView([lat, lon], 16);
+                            }
+                            marker.openPopup();
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        });
+
+                        listContainer.appendChild(listItem);
+                        validItemsWithMarkers.push({ marker, lat, lon });
+                    }
+                });
+
+                // Draw street route automatically to closest hub if origin is known
+                if (closestHub && currentOrigin) {
+                    markersLayer.clearLayers();
+                    markersLayer.addLayer(closestHub.marker);
+
+                    drawStreetRoute(currentOrigin, [closestHub.lat, closestHub.lon], closestHub.hubName);
+                    closestHub.marker.openPopup();
+                } else if (validItemsWithMarkers.length > 0) {
+                    const bounds = validItemsWithMarkers.map(v => [v.lat, v.lon]);
+                    map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+                }
+
+            } catch (error) {
+                console.error('Error fetching data:', error);
+                listContainer.innerHTML = '<li>Failed to load data. Check the Console for details.</li>';
+            }
+        }
+
+        async function handleSearch(userInput) {
+            if (!userInput) {
+                alert('Please enter an address, city, or zip code.');
+                return;
+            }
+
+            const isZipCode = /^\d{5}$/.test(userInput);
+
+            if (isZipCode) {
+                const geocodeUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(userInput + ", USA")}&limit=1`;
+                try {
+                    const geoRes = await fetch(geocodeUrl);
+                    const geoData = await geoRes.json();
+                    let origin = [39.1434, -77.2014]; // Gaithersburg fallback
+                    if (geoData.length > 0) {
+                        origin = [parseFloat(geoData[0].lat), parseFloat(geoData[0].lon)];
+                    }
+                    const apiURL = `https://www.usdalocalfoodportal.com/api/foodhub/?zip=${userInput}&radius=30&apikey=${apiKey}`;
+                    executeFetch(apiURL, `zip code ${userInput}`, origin);
+                } catch(e) {
+                    const apiURL = `https://www.usdalocalfoodportal.com/api/foodhub/?zip=${userInput}&radius=30&apikey=${apiKey}`;
+                    executeFetch(apiURL, `zip code ${userInput}`);
+                }
+            } else {
+                listContainer.innerHTML = '<li>Looking up address coordinates...</li>';
+                const geocodeUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(userInput)}&limit=1`;
+
+                try {
+                    const geoResponse = await fetch(geocodeUrl);
+                    const geoData = await geoResponse.json();
+
+                    if (!geoData || geoData.length === 0) {
+                        listContainer.innerHTML = `<li>Could not find coordinates for "${userInput}". Please check the address.</li>`;
+                        return;
+                    }
+
+                    const lat = parseFloat(geoData[0].lat);
+                    const lon = parseFloat(geoData[0].lon);
+
+                    const apiURL = `https://www.usdalocalfoodportal.com/api/foodhub/?x=${lon}&y=${lat}&radius=30&apikey=${apiKey}`;
+                    executeFetch(apiURL, `"${userInput}"`, [lat, lon]);
+
+                } catch (err) {
+                    console.error('Geocoding error:', err);
+                    listContainer.innerHTML = '<li>Failed to look up location. Please try again.</li>';
+                }
+            }
+        }
+
+        document.getElementById('fetch-btn').addEventListener('click', () => {
+            const userInput = document.getElementById('zip-input').value.trim();
+            handleSearch(userInput);
+        });
+
+        document.getElementById('zip-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                document.getElementById('fetch-btn').click();
+            }
+        });
+
+        document.getElementById('reset-btn').addEventListener('click', () => {
+            if (lastFetchedData.length === 0) return;
+            markersLayer.clearLayers();
+            distanceLineLayer.clearLayers();
+            document.getElementById('directions-instructions').innerHTML = 'Click any food hub or search to view turn-by-turn directions.';
+            const boundsPoints = [];
+
+            lastFetchedData.forEach((item) => {
+                const lat = parseFloat(item.location_y || item.y || item.latitude || item.lat);
+                const lon = parseFloat(item.location_x || item.x || item.longitude || item.lon);
+
+                if (!isNaN(lat) && !isNaN(lon) && lat !== 0 && lon !== 0) {
+                    const marker = L.marker([lat, lon]).bindPopup(`<b>${item.listing_name || 'Food Hub'}</b>`);
+                    markersLayer.addLayer(marker);
+                    boundsPoints.push([lat, lon]);
+                }
+            });
+
+            if (boundsPoints.length > 0) {
+                map.fitBounds(boundsPoints, { padding: [50, 50], maxZoom: 14 });
+            }
+        });
+
+        document.getElementById('geo-btn').addEventListener('click', () => {
+            if (!navigator.geolocation) {
+                alert('Geolocation is not supported by your browser.');
+                return;
+            }
+
+            listContainer.innerHTML = '<li>Requesting your location permissions...</li>';
+
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const userLat = position.coords.latitude;
+                    const userLon = position.coords.longitude;
+                    const apiURL = `https://www.usdalocalfoodportal.com/api/foodhub/?x=${userLon}&y=${userLat}&radius=30&apikey=${apiKey}`;
+                    
+                    executeFetch(apiURL, 'your current GPS location', [userLat, userLon]);
+                },
+                (error) => {
+                    console.error('Geolocation error:', error);
+                    listContainer.innerHTML = '<li>Unable to retrieve your location. Please check browser permissions.</li>';
+                }
+            );
+        });
+
+        window.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('fetch-btn').click();
+        });
+    </script>
+</body>
+</html>
